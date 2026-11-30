@@ -881,11 +881,11 @@ class ImagePane(QWidget):
             f = self.font()
             f.setPointSize(9)
             fm = QFontMetrics(f)
-            title = self.title + f'   {self.pixmap.width()}×{self.pixmap.height()}'
-            if self.freq_mode and self._freq_pm is not None:
-                title += ('   📊DCT' if self.freq_mode == 'dct'
-                          else '   📊DWT 2级')
-            tw = fm.horizontalAdvance(title) + 12
+            base, fname = self._title_parts(fm)
+            sep = '   '
+            tw = fm.horizontalAdvance(base) + 12
+            if fname:
+                tw += fm.horizontalAdvance(sep) + fm.horizontalAdvance(fname)
             th = fm.height() + 6
             if pos.x() <= tw and pos.y() <= th:
                 tip = str(self.path)
@@ -1063,25 +1063,51 @@ class ImagePane(QWidget):
         p.drawLine(QPointF(pos.x(), pos.y() + d), QPointF(pos.x(), pos.y() + d + 4))
         p.setRenderHint(QPainter.Antialiasing, False)
 
+    def _title_parts(self, fm):
+        """左上角标题条内容: (base 文本, fname 文本)。
+
+        base = 文件夹名+尺寸+频域标记; fname = 当前文件名 (超宽时中段
+        省略, 防止徽章横出分屏)。绘制与悬浮热区必须共用本方法。
+        """
+        base = self.title
+        if self.pixmap is not None:
+            base += f'   {self.pixmap.width()}×{self.pixmap.height()}'
+            if self.freq_mode and self._freq_pm is not None:
+                base += ('   📊DCT' if self.freq_mode == 'dct'
+                         else '   📊DWT 2级')
+        fname = ''
+        if self.path is not None:
+            fname = Path(self.path).name
+            sep = '   '
+            avail = (self.width() - 6 - fm.horizontalAdvance(base)
+                     - fm.horizontalAdvance(sep) - 12)
+            if fm.horizontalAdvance(fname) > avail:
+                fname = fm.elidedText(fname, Qt.ElideMiddle, max(30, avail))
+        return base, fname
+
     def _draw_overlays(self, p, zoom):
         p.setRenderHint(QPainter.Antialiasing, False)
         f = p.font()
         f.setPointSize(9)
         p.setFont(f)
 
-        # 左上角: 文件夹名 + 尺寸
-        title = self.title
-        if self.pixmap is not None:
-            title += f'   {self.pixmap.width()}×{self.pixmap.height()}'
-            if self.freq_mode and self._freq_pm is not None:
-                title += ('   📊DCT' if self.freq_mode == 'dct'
-                          else '   📊DWT 2级')
+        # 左上角: 文件夹名+尺寸 (白) + 当前文件名 (蓝, 中段省略)
         fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(title) + 12
+        base, fname = self._title_parts(fm)
+        sep = '   '
+        bw = fm.horizontalAdvance(base)
+        tw = bw + 12
+        if fname:
+            tw += fm.horizontalAdvance(sep) + fm.horizontalAdvance(fname)
         th = fm.height() + 6
-        p.fillRect(0, 0, tw, th, QColor(0, 0, 0, 150))
+        p.fillRect(0, 0, int(tw), th, QColor(0, 0, 0, 150))
         p.setPen(QColor(235, 235, 235))
-        p.drawText(QRectF(6, 2, tw, th), Qt.AlignLeft | Qt.AlignVCenter, title)
+        p.drawText(QRectF(6, 2, bw + 2, th), Qt.AlignLeft | Qt.AlignVCenter, base)
+        if fname:
+            fx = 6 + bw + fm.horizontalAdvance(sep)
+            p.setPen(QColor(150, 200, 255))
+            p.drawText(QRectF(fx, 2, self.width() - fx - 4, th),
+                       Qt.AlignLeft | Qt.AlignVCenter, fname)
 
         # 右下角: 缩放比例
         ztext = f'{zoom * 100:.1f}%'
@@ -1321,38 +1347,29 @@ class SplitComparePane(ImagePane):
             return
         super().mousePressEvent(e)          # 其余区域: 正常拖动平移
 
-    def _split_titles(self):
-        """A/B 两侧标题文本 (与 paintEvent 绘制一致)。"""
-        title_a = self.title
-        title_b = self.title_b
-        if self.pixmap is not None:
-            title_a += f'   {self.pixmap.width()}×{self.pixmap.height()}'
-            if self.freq_mode and self._freq_pm is not None:
-                title_a += ('   📊DCT' if self.freq_mode == 'dct'
-                            else '   📊DWT 2级')
-        if self.pixmap_b is not None:
-            title_b = (f'{self.pixmap_b.width()}×{self.pixmap_b.height()}'
-                       f'   {title_b}')
-            if self.freq_mode and self._freq_pm_b is not None:
-                title_b += ('   📊DCT' if self.freq_mode == 'dct'
-                            else '   📊DWT 2级')
-        return title_a, title_b
-
     def _hover_title_tooltip(self, pos):
         """悬浮在 A(左上)/B(右上)标题条上时, 浮窗显示对应文件绝对路径。"""
         f = self.font()
         f.setPointSize(9)
         fm = QFontMetrics(f)
         W = self.width()
-        title_a, title_b = self._split_titles()
+        sep = '   '
+        base_a, fname_a = self._pane_title_parts(fm, 'a')
+        base_b, fname_b = self._pane_title_parts(fm, 'b')
+        w_a = fm.horizontalAdvance(base_a) + 12
+        if fname_a:
+            w_a += fm.horizontalAdvance(sep) + fm.horizontalAdvance(fname_a)
+        w_b = fm.horizontalAdvance(base_b) + 12
+        if fname_b:
+            w_b += fm.horizontalAdvance(sep) + fm.horizontalAdvance(fname_b)
         tip = ''
         if pos.y() <= fm.height() + 6:
             # 左半区匹配 A 标题、右半区匹配 B 标题, 避免长标题横跨中线时误判
             if (self.pixmap is not None and self.path is not None
-                    and pos.x() <= fm.horizontalAdvance(title_a) + 18):
+                    and pos.x() <= w_a + 6):
                 tip = str(self.path)
             elif (self.pixmap_b is not None and self.path_b is not None
-                    and pos.x() >= W - fm.horizontalAdvance(title_b) - 18):
+                    and pos.x() >= W - w_b - 6):
                 tip = str(self.path_b)
         if self.toolTip() != tip:
             self.setToolTip(tip)
@@ -1442,6 +1459,41 @@ class SplitComparePane(ImagePane):
         self._draw_hover_marker(p)
         self._draw_loading_badge(p)
 
+    def _pane_title_parts(self, fm, side):
+        """A/B 标题条内容: (base 文本, fname 文本)。side='a'|'b'。
+
+        base = 文件夹名+尺寸+频域标记; fname = 当前文件名 (超宽中段省略,
+        A/B 徽章各以中线为界, 防止横跨分割线互相压盖)。
+        """
+        if side == 'a':
+            base = self.title
+            if self.pixmap is not None:
+                base += f'   {self.pixmap.width()}×{self.pixmap.height()}'
+                if self.freq_mode and self._freq_pm is not None:
+                    base += ('   📊DCT' if self.freq_mode == 'dct'
+                             else '   📊DWT 2级')
+            fname = ''
+            if self.path is not None:
+                fname = Path(self.path).name
+        else:
+            base = self.title_b
+            if self.pixmap_b is not None:
+                base = (f'{self.pixmap_b.width()}×{self.pixmap_b.height()}'
+                        f'   {base}')
+                if self.freq_mode and self._freq_pm_b is not None:
+                    base += ('   📊DCT' if self.freq_mode == 'dct'
+                             else '   📊DWT 2级')
+            fname = ''
+            if self.path_b is not None:
+                fname = Path(self.path_b).name
+        if fname:
+            avail = (self.width() // 2 - 12
+                     - fm.horizontalAdvance(base)
+                     - fm.horizontalAdvance('   '))
+            if fm.horizontalAdvance(fname) > avail:
+                fname = fm.elidedText(fname, Qt.ElideMiddle, max(30, avail))
+        return base, fname
+
     def _draw_split_overlays(self, p, zoom):
         """左上 A 名 / 右上 B 名 / 右下缩放比例。"""
         p.setRenderHint(QPainter.Antialiasing, False)
@@ -1450,31 +1502,28 @@ class SplitComparePane(ImagePane):
         p.setFont(f)
         fm = p.fontMetrics()
 
-        def tag(text, x, align_right=False):
-            tw = fm.horizontalAdvance(text) + 12
+        def tag(base, fname, x, align_right=False):
+            sep = '   '
+            tw = fm.horizontalAdvance(base) + 12
+            if fname:
+                tw += fm.horizontalAdvance(sep) + fm.horizontalAdvance(fname)
             th = fm.height() + 6
             if align_right:
                 x -= tw
-            p.fillRect(int(x), 0, tw, th, QColor(0, 0, 0, 150))
+            p.fillRect(int(x), 0, int(tw), th, QColor(0, 0, 0, 150))
             p.setPen(QColor(235, 235, 235))
-            p.drawText(QRectF(x, 2, tw, th),
-                       Qt.AlignLeft | Qt.AlignVCenter, text)
+            p.drawText(QRectF(x, 2, fm.horizontalAdvance(base) + 2, th),
+                       Qt.AlignLeft | Qt.AlignVCenter, base)
+            if fname:
+                fx = x + fm.horizontalAdvance(base) + fm.horizontalAdvance(sep)
+                p.setPen(QColor(150, 200, 255))
+                p.drawText(QRectF(fx, 2, fm.horizontalAdvance(fname) + 2, th),
+                           Qt.AlignLeft | Qt.AlignVCenter, fname)
 
-        title_a = self.title
-        title_b = self.title_b
-        if self.pixmap is not None:
-            title_a += f'   {self.pixmap.width()}×{self.pixmap.height()}'
-            if self.freq_mode and self._freq_pm is not None:
-                title_a += ('   📊DCT' if self.freq_mode == 'dct'
-                            else '   📊DWT 2级')
-        if self.pixmap_b is not None:
-            title_b = (f'{self.pixmap_b.width()}×{self.pixmap_b.height()}'
-                       f'   {title_b}')
-            if self.freq_mode and self._freq_pm_b is not None:
-                title_b += ('   📊DCT' if self.freq_mode == 'dct'
-                            else '   📊DWT 2级')
-        tag(title_a, 6)
-        tag(title_b, self.width() - 6, align_right=True)
+        base_a, fname_a = self._pane_title_parts(fm, 'a')
+        base_b, fname_b = self._pane_title_parts(fm, 'b')
+        tag(base_a, fname_a, 6)
+        tag(base_b, fname_b, self.width() - 6, align_right=True)
         # 缩放比例: 右下角; 若 B 侧有 PRAP 表则上移让位
         ztext = f'{zoom * 100:.1f}%'
         zw = fm.horizontalAdvance(ztext) + 12
