@@ -29,13 +29,15 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
                                QMessageBox, QPushButton, QSplitter, QStyle,
                                QAbstractItemView, QVBoxLayout, QWidget,
                                QListView, QTreeView, QDialog, QTextBrowser,
-                               QLabel)
+                               QToolTip, QLabel)
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'}
 DEFAULT_BASE = r'\\172.17.35.42\local-disk3\lr\datasets'
 ZOOM_MIN, ZOOM_MAX = 0.01, 32.0
 MAX_PANES = 9          # 最多同时显示的分屏数 (3x3 网格)
+STARTUP_MAX_CHECKED = 4   # 启动恢复/新添加文件夹时自动勾选的上限, 防止一开就铺满 9 分屏
 LEFT_LIST_SHORTCUT = 'Ctrl+B'
+APP_VERSION = '1.0.0.1'   # 重大更新后由用户指定升级
 
 
 # ------------------------------------------------------------ 帮助窗口
@@ -52,7 +54,7 @@ _HELP_STYLE = (
 )
 
 _HELP_HTML = _HELP_STYLE + '''
-<h1>图片对比工具 - 使用帮助</h1>
+<h1>图片对比工具 - 使用帮助 <span style="color:#8a94a2;font-size:12px;">v{APP_VERSION}</span></h1>
 
 <h2>功能说明</h2>
 <ul>
@@ -84,7 +86,7 @@ _HELP_HTML = _HELP_STYLE + '''
 <tr><td class="k">Esc</td><td>退出全屏</td></tr>
 <tr><td class="k">F1</td><td>打开本帮助</td></tr>
 </table>
-'''
+'''.replace('{APP_VERSION}', APP_VERSION)
 
 
 def show_help_dialog(parent=None):
@@ -872,7 +874,28 @@ class ImagePane(QWidget):
             self.setCursor(Qt.ClosedHandCursor)
             self.grabMouse()
 
+    def _hover_title_tooltip(self, pos):
+        """悬浮左上角标题条 -> 浮窗显示当前文件绝对路径 (几何与绘制一致)。"""
+        tip = ''
+        if self.pixmap is not None and self.path is not None:
+            f = self.font()
+            f.setPointSize(9)
+            fm = QFontMetrics(f)
+            title = self.title + f'   {self.pixmap.width()}×{self.pixmap.height()}'
+            if self.freq_mode and self._freq_pm is not None:
+                title += ('   📊DCT' if self.freq_mode == 'dct'
+                          else '   📊DWT 2级')
+            tw = fm.horizontalAdvance(title) + 12
+            th = fm.height() + 6
+            if pos.x() <= tw and pos.y() <= th:
+                tip = str(self.path)
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
+            if not tip:
+                QToolTip.hideText()
+
     def mouseMoveEvent(self, e):
+        self._hover_title_tooltip(e.position())
         pos = QPointF(e.position())
         if self._panning:
             d = pos - self._last_pos
@@ -918,6 +941,9 @@ class ImagePane(QWidget):
         self.setCursor(Qt.ArrowCursor)
 
     def leaveEvent(self, e):
+        if self.toolTip():
+            self.setToolTip('')
+            QToolTip.hideText()
         if not self._panning:
             self.hoverMoved.emit(None)   # 鼠标离开分屏, 清除所有指示标记
 
@@ -1295,7 +1321,46 @@ class SplitComparePane(ImagePane):
             return
         super().mousePressEvent(e)          # 其余区域: 正常拖动平移
 
+    def _split_titles(self):
+        """A/B 两侧标题文本 (与 paintEvent 绘制一致)。"""
+        title_a = self.title
+        title_b = self.title_b
+        if self.pixmap is not None:
+            title_a += f'   {self.pixmap.width()}×{self.pixmap.height()}'
+            if self.freq_mode and self._freq_pm is not None:
+                title_a += ('   📊DCT' if self.freq_mode == 'dct'
+                            else '   📊DWT 2级')
+        if self.pixmap_b is not None:
+            title_b = (f'{self.pixmap_b.width()}×{self.pixmap_b.height()}'
+                       f'   {title_b}')
+            if self.freq_mode and self._freq_pm_b is not None:
+                title_b += ('   📊DCT' if self.freq_mode == 'dct'
+                            else '   📊DWT 2级')
+        return title_a, title_b
+
+    def _hover_title_tooltip(self, pos):
+        """悬浮在 A(左上)/B(右上)标题条上时, 浮窗显示对应文件绝对路径。"""
+        f = self.font()
+        f.setPointSize(9)
+        fm = QFontMetrics(f)
+        W = self.width()
+        title_a, title_b = self._split_titles()
+        tip = ''
+        if pos.y() <= fm.height() + 6:
+            # 左半区匹配 A 标题、右半区匹配 B 标题, 避免长标题横跨中线时误判
+            if (self.pixmap is not None and self.path is not None
+                    and pos.x() <= fm.horizontalAdvance(title_a) + 18):
+                tip = str(self.path)
+            elif (self.pixmap_b is not None and self.path_b is not None
+                    and pos.x() >= W - fm.horizontalAdvance(title_b) - 18):
+                tip = str(self.path_b)
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
+            if not tip:
+                QToolTip.hideText()
+
     def mouseMoveEvent(self, e):
+        self._hover_title_tooltip(e.position())
         if self._drag_div:
             self.split = clamp(e.position().x() / max(1, self.width()),
                                0.02, 0.98)
@@ -1536,9 +1601,11 @@ class FolderItemWidget(QWidget):
         self.checkbox.setChecked(checked)
         self.checkbox.setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.checkbox, 1)
-        btn = QPushButton('✕')
+        # 用 × (U+00D7): ✕ (U+2715) 在部分字体下无字形, 打包后会渲染成空白看不见
+        btn = QPushButton('×')
         btn.setFixedSize(20, 20)
-        btn.setStyleSheet('QPushButton{border:none;color:#888;}'
+        btn.setStyleSheet('QPushButton{border:none;color:#333;'
+                          'font-weight:700;font-size:14px;}'
                           'QPushButton:hover{color:#e55;}')
         btn.setToolTip('移除该文件夹')
         btn.clicked.connect(lambda: self.removeClicked.emit(self))
@@ -1885,16 +1952,25 @@ class CompareWindow(QMainWindow):
             checked = [checked]
         checked_set = set(checked) if checked else set()
         n_checked = 0
+        budget = STARTUP_MAX_CHECKED      # 启动自动勾选额度, 防止一开就 9 分屏卡顿
+        truncated = 0
         for pth in saved:
             p = Path(pth)
             if not p.is_dir():
                 continue                       # 文件夹已被移动/删除则跳过
             is_checked = str(p) in checked_set
+            if is_checked and budget <= 0:
+                is_checked = False             # 超出启动额度: 只加入列表不勾选
+                truncated += 1
+            if is_checked:
+                budget -= 1
             n_checked += is_checked
             self._add_folder(p, checked=is_checked, quiet=True)
         self.refresh_files()
-        self.statusBar().showMessage(
-            f'已恢复上次的 {len(self.folders)} 个文件夹 ({n_checked} 个勾选分屏)')
+        msg = (f'已恢复上次的 {len(self.folders)} 个文件夹 ({n_checked} 个勾选分屏)')
+        if truncated:
+            msg += f', 为避免启动卡顿只自动勾选前 {STARTUP_MAX_CHECKED} 个, 其余可手动勾选'
+        self.statusBar().showMessage(msg)
 
     def save_checked_state(self):
         """把当前文件夹列表(含顺序)和勾选状态存入配置, 启动时恢复。"""
@@ -1956,15 +2032,29 @@ class CompareWindow(QMainWindow):
         if dirs:
             self.settings.setValue('lastAddDir', dirs[0])
             added = 0
+            # 自动勾选额度: 已勾选不足上限时才自动勾选新文件夹,
+            # 防止一次多选大量文件夹直接铺满 9 分屏导致卡顿
+            budget = max(0, STARTUP_MAX_CHECKED - len(self.active_folders()))
+            auto_checked = 0
             for d in dirs:
                 before = len(self.folders)
-                self._add_folder(Path(d), quiet=True)
-                added += len(self.folders) - before
+                self._add_folder(Path(d), quiet=True,
+                                 checked=budget > 0)
+                if len(self.folders) > before:
+                    added += 1
+                    if budget > 0:
+                        budget -= 1
+                        auto_checked += 1
             self.refresh_files()
             self.save_checked_state()
             if added != len(dirs):
                 self.statusBar().showMessage(
                     f'新添加 {added} 个文件夹 ({len(dirs) - added} 个已在列表中, 自动跳过)')
+            n_auto_skipped = added - auto_checked
+            if n_auto_skipped > 0:
+                self.statusBar().showMessage(
+                    f'新添加 {added} 个文件夹, 为避免启动卡顿只自动勾选前 {auto_checked} 个, '
+                    f'其余 {n_auto_skipped} 个可手动勾选', 8000)
 
     def auto_discover(self):
         start = self.settings.value('lastBase', DEFAULT_BASE)
@@ -1990,10 +2080,19 @@ class CompareWindow(QMainWindow):
             QMessageBox.information(self, '提示', '该目录下没有含图片的子目录。')
             return
         self.clear_folders()
+        budget = STARTUP_MAX_CHECKED         # 自动发现也只自动勾选前 N 个
         for d in subs:
-            self._add_folder(Path(d), checked=True, quiet=True)
+            self._add_folder(Path(d), checked=budget > 0, quiet=True)
+            if budget > 0:
+                budget -= 1
         self.refresh_files()
-        self.statusBar().showMessage(f'已加载 {len(subs)} 个文件夹 (来自 {base})')
+        extra = max(0, len(subs) - STARTUP_MAX_CHECKED)
+        if extra:
+            self.statusBar().showMessage(
+                f'已加载 {len(subs)} 个文件夹 (来自 {base}), 为避免卡顿只自动勾选前 '
+                f'{STARTUP_MAX_CHECKED} 个, 其余 {extra} 个可手动勾选', 8000)
+        else:
+            self.statusBar().showMessage(f'已加载 {len(subs)} 个文件夹 (来自 {base})')
 
     def clear_folders(self):
         self.folders.clear()

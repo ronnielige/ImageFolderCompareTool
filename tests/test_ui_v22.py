@@ -45,14 +45,35 @@ assert win.btn_toggle_left.text() == '⟨'
 assert win.left_panel.isVisible()
 print('   列表显隐切换 ⟨/⟩ OK')
 
-# ---- 4. 文件夹 ✕ 直接删除 (无确认弹窗) ----
+# ---- 4. 文件夹 × 直接删除 (无确认弹窗; × 为深色粗体可见) ----
 import tempfile
 d = tempfile.mkdtemp()
 item = ic.FolderItemWidget(ic.Path(d))
-btns = [b for b in item.findChildren(QPushButton) if b.text() == '✕']
-assert len(btns) == 1, '文件夹条目应有 ✕ 删除按钮'
+btns = [b for b in item.findChildren(QPushButton) if b.text() == '×']
+assert len(btns) == 1, '文件夹条目应有 × 删除按钮'
+assert '#333' in btns[0].styleSheet(), '删除按钮应为深色可见'
 btns[0].click()
-print('4. 文件夹 ✕ 按钮存在并可触发 removeClicked OK')
+print('4. 文件夹 × 按钮存在(深色)并可触发 removeClicked OK')
+
+# ---- 5. 帮助窗口显示版本号 v1.0.0.1 ----
+assert ic.APP_VERSION == '1.0.0.1'
+assert 'v1.0.0.1' in ic._HELP_HTML, '帮助 HTML 应含版本号'
+print('5. 帮助内版本号 v1.0.0.1 OK')
+
+# ---- 6. 分屏左上角标题悬浮显示绝对路径 ----
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QPixmap
+pane = ic.ImagePane('folderA', ic.ViewState())
+pm = QPixmap(100, 80)
+pm.fill()
+pane.set_image(pm, ic.Path(r'C:\data\folderA\img1.png'))
+pane.resize(640, 480)
+pane._hover_title_tooltip(QPointF(10, 8))      # 标题条内
+assert pane.toolTip() == r'C:\data\folderA\img1.png', \
+    '标题条内应显示绝对路径: %r' % pane.toolTip()
+pane._hover_title_tooltip(QPointF(500, 300))   # 画面区
+assert pane.toolTip() == '', '画面区不应有 tooltip'
+print('6. 标题条悬浮显示绝对路径 OK')
 
 win.close()
 print('\nALL OK')
