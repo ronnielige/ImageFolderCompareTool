@@ -26,9 +26,9 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QPainter, QPixmap,
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QInputDialog,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QPushButton, QSplitter,
+                               QMessageBox, QPushButton, QSplitter, QStyle,
                                QAbstractItemView, QVBoxLayout, QWidget,
-                               QListView, QTreeView,
+                               QListView, QTreeView, QDialog, QTextBrowser,
                                QLabel)
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'}
@@ -36,6 +36,78 @@ DEFAULT_BASE = r'\\172.17.35.42\local-disk3\lr\datasets'
 ZOOM_MIN, ZOOM_MAX = 0.01, 32.0
 MAX_PANES = 9          # 最多同时显示的分屏数 (3x3 网格)
 LEFT_LIST_SHORTCUT = 'Ctrl+B'
+
+
+# ------------------------------------------------------------ 帮助窗口
+_HELP_STYLE = (
+    '<style>'
+    'body { font-family: "Microsoft YaHei", sans-serif; font-size: 13px; color: #2b3440; }'
+    'h1 { font-size: 17px; color: #16324f; margin: 2px 0 10px 0; }'
+    'h2 { font-size: 14px; color: #24527d; margin: 16px 0 6px 0; }'
+    'li { margin: 3px 0; }'
+    'table { border-collapse: collapse; width: 100%; }'
+    'td { padding: 4px 8px; border-bottom: 1px solid #e4e8ee; vertical-align: top; }'
+    'td.k { color: #1b4b7a; font-weight: 600; white-space: nowrap; width: 130px; }'
+    '</style>'
+)
+
+_HELP_HTML = _HELP_STYLE + '''
+<h1>图片对比工具 - 使用帮助</h1>
+
+<h2>功能说明</h2>
+<ul>
+<li><b>添加文件夹</b>：点「添加文件夹」按钮（支持一次多选），或直接把文件夹拖进窗口；按<b>文件名主干</b>匹配（不区分扩展名），各文件夹取共有图片的交集。</li>
+<li><b>切换分屏</b>：勾选左侧列表实时切换分屏，最多 9 路（3×3 网格，4 屏自动铺满窗口）。</li>
+<li><b>同步缩放平移</b>：滚轮以鼠标为中心缩放、拖拽平移，所有分屏显示同一区域；跨屏橙色准星指示鼠标对应位置。</li>
+<li><b>LR 自动对齐</b>：低分辨率图按参考尺寸自动放大对齐（默认 4 倍），高倍率下逐屏对位。</li>
+<li><b>左右单屏对比</b>：⇔ 按钮（恰好勾选 2 个文件夹时可用），拖中间分割线比较不同区域。</li>
+<li><b>大图后台解码</b>：16K 级大图线程解码不卡界面，分屏右上角显示「加载中 X.Xs」。</li>
+<li><b>路径粘贴</b>：添加文件夹对话框的输入框可直接粘贴 UNC 长路径回车跳转。</li>
+<li><b>文件夹拖动重排序</b>：左侧列表拖动调整顺序；勾选状态与上次目录自动记住。</li>
+<li><b>频域视图</b>：W 键在原图与频域视图间切换（用于观察压缩/超分块效应）。</li>
+<li><b>沉浸全屏</b>：F11 零边距全屏，进出保留缩放与观察位置。</li>
+</ul>
+
+<h2>快捷键</h2>
+<table>
+<tr><td class="k">← / → 或 空格</td><td>上一张 / 下一张（所有分屏同步切换）</td></tr>
+<tr><td class="k">滚轮</td><td>以鼠标为中心缩放</td></tr>
+<tr><td class="k">拖拽</td><td>平移画面</td></tr>
+<tr><td class="k">双击图片</td><td>适配窗口 ↔ 100% 切换（以双击位置为中心）</td></tr>
+<tr><td class="k">F</td><td>适配窗口</td></tr>
+<tr><td class="k">1</td><td>100% 像素显示</td></tr>
+<tr><td class="k">S</td><td>切换左右单屏对比模式（仅 2 个文件夹时）</td></tr>
+<tr><td class="k">W</td><td>原图 ↔ 频域视图切换</td></tr>
+<tr><td class="k">Ctrl+B</td><td>隐藏 / 显示左侧文件列表</td></tr>
+<tr><td class="k">F5</td><td>重新扫描文件夹</td></tr>
+<tr><td class="k">F11</td><td>进入 / 退出全屏对比模式</td></tr>
+<tr><td class="k">Esc</td><td>退出全屏</td></tr>
+<tr><td class="k">F1</td><td>打开本帮助</td></tr>
+</table>
+'''
+
+
+def show_help_dialog(parent=None):
+    """模态帮助窗口: 功能项 + 快捷键。"""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle('使用帮助 - 图片对比工具')
+    if parent is not None:
+        dlg.setWindowIcon(parent.windowIcon())
+    dlg.resize(640, 660)
+    lay = QVBoxLayout(dlg)
+    lay.setContentsMargins(14, 14, 14, 12)
+    tb = QTextBrowser()
+    tb.setFrameShape(QFrame.NoFrame)
+    tb.setHtml(_HELP_HTML)
+    lay.addWidget(tb, 1)
+    row = QHBoxLayout()
+    row.addStretch(1)
+    b_close = QPushButton('关闭')
+    b_close.setFixedWidth(88)
+    b_close.clicked.connect(dlg.accept)
+    row.addWidget(b_close)
+    lay.addLayout(row)
+    dlg.exec()
 
 # ------------------------------------------------- 现代浅色主题 (QSS)
 MODERN_QSS = '''
@@ -81,10 +153,6 @@ QCheckBox { color: #1f2733; spacing: 6px; background: transparent; }
 QFrame#leftPanel { background: #f5f6f8; border: none; border-right: 1px solid #e4e8ee; }
 QFrame#toolBar { background: #ffffff; border: none; border-bottom: 1px solid #e4e8ee; }
 QLabel#sectionLabel { color: #8a94a2; font-size: 12px; font-weight: 600; padding: 2px; }
-QLabel#zoomChip {
-    background: #eef4fb; color: #1b4b7a; border: none;
-    border-radius: 11px; padding: 4px 12px; font-weight: 600;
-}
 
 /* ---------- 分隔手柄 / 状态栏 ---------- */
 QSplitter::handle { background: #f5f6f8; }
@@ -1598,7 +1666,7 @@ class CompareWindow(QMainWindow):
         self.rv = rv
 
         tool = QHBoxLayout()
-        self.btn_toggle_left = QPushButton('⟨ 隐藏列表')
+        self.btn_toggle_left = QPushButton('⟨')
         self.btn_toggle_left.setToolTip('隐藏/显示左侧文件夹与图片列表 (%s)' % LEFT_LIST_SHORTCUT)
         self.btn_toggle_left.clicked.connect(self.toggle_left_panel)
         b_prev = QPushButton('◀ 上一张')
@@ -1617,22 +1685,13 @@ class CompareWindow(QMainWindow):
             '提示: 双击图片可在「适配窗口」和「100% 显示」之间切换,\n'
             '切到 100% 时以双击位置为视图中心 (所有分屏同步)')
         b_100.clicked.connect(self.apply_100)
-        self.zoom_label = QLabel('100.0%')
-        self.zoom_label.setObjectName('zoomChip')
-        self.zoom_label.setAlignment(Qt.AlignCenter)
-        self.zoom_label.setMinimumWidth(86)
-        self.sync_check = QCheckBox('缩放/拖动同步')
-        self.sync_check.setChecked(True)
-        self.sync_check.toggled.connect(self.on_sync_toggled)
         tool.addWidget(self.btn_toggle_left)
         tool.addWidget(b_prev)
         tool.addWidget(b_next)
         tool.addStretch(1)
         tool.addWidget(b_fit)
         tool.addWidget(b_100)
-        tool.addWidget(self.zoom_label)
-        tool.addWidget(self.sync_check)
-        self.btn_split = QPushButton('◐ 左右对比 (S)')
+        self.btn_split = QPushButton('⇔ AB 对比')
         self.btn_split.setObjectName('btnSplit')
         self.btn_split.setCheckable(True)
         self.btn_split.setToolTip(
@@ -1642,7 +1701,7 @@ class CompareWindow(QMainWindow):
         self.btn_split.clicked.connect(self.toggle_split_mode)
         tool.addSpacing(8)
         tool.addWidget(self.btn_split)
-        self.btn_fs = QPushButton('⛶ 全屏对比 (F11)')
+        self.btn_fs = QPushButton('⛶ 全屏')
         self.btn_fs.setObjectName('btnFs')
         self.btn_fs.setToolTip('只保留分屏，隐藏其他所有界面 (F11 或 Esc 退出)')
         self.btn_fs.clicked.connect(self.toggle_fullscreen_mode)
@@ -1672,6 +1731,12 @@ class CompareWindow(QMainWindow):
         self.act_dct.triggered.connect(lambda: self.set_freq_mode('dct'))
         self.btn_freq.setMenu(freq_menu)
         tool.addWidget(self.btn_freq)
+        b_help = QPushButton()
+        b_help.setIcon(self.style().standardIcon(QStyle.SP_MessageBoxQuestion))
+        b_help.setFixedSize(32, 26)
+        b_help.setToolTip('使用帮助: 功能项与快捷键 (F1)')
+        b_help.clicked.connect(lambda: show_help_dialog(self))
+        tool.addWidget(b_help)
         tool_widget = QFrame()
         tool_widget.setObjectName('toolBar')
         tool_widget.setLayout(tool)
@@ -1722,6 +1787,7 @@ class CompareWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_F11), self, self.toggle_fullscreen_mode)
         QShortcut(QKeySequence(Qt.Key_S), self, self._shortcut_split)
         QShortcut(QKeySequence(Qt.Key_W), self, self.toggle_freq_view)
+        QShortcut(QKeySequence(Qt.Key_F1), self, lambda: show_help_dialog(self))
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._escape_pressed)
 
     def toggle_freq_view(self):
@@ -1771,7 +1837,7 @@ class CompareWindow(QMainWindow):
             self.showFullScreen()
             # 不做任何 fit: 缩放比例和观察位置 (共享 ViewState) 原样保留,
             # 视口变大只会显示更多周围区域。需要铺满可手动按 F。
-            self.btn_fs.setText('退出全屏 (F11)')
+            self.btn_fs.setText('退出全屏')
             self._fs_mode = True
         else:
             self._exit_fullscreen_mode()
@@ -1785,13 +1851,13 @@ class CompareWindow(QMainWindow):
         self.statusBar().setVisible(True)
         if self._fs_prev_left is not None:
             self.left_panel.setVisible(self._fs_prev_left)
-        self.btn_fs.setText('⛶ 全屏对比 (F11)')
+        self.btn_fs.setText('⛶ 全屏')
         self._fs_mode = False
 
     def toggle_left_panel(self):
         vis = self.left_panel.isVisible()
         self.left_panel.setVisible(not vis)
-        self.btn_toggle_left.setText('⟩ 显示列表' if vis else '⟨ 隐藏列表')
+        self.btn_toggle_left.setText('⟩' if vis else '⟨')
 
     def closeEvent(self, e):
         # 记住列表宽度; 左侧隐藏时不保存(否则下次启动列表会变成 0 宽)
@@ -2609,7 +2675,6 @@ class CompareWindow(QMainWindow):
     def on_view_changed(self):
         for pane in self.panes:
             pane.update()
-        self.zoom_label.setText(f'{self.shared.zoom * 100:.1f}%')
         # 频域分析开启时, 视口变化 → 防抖后按新视口内容重算谱图
         if self.freq_mode:
             self._freq_timer.start()
@@ -2628,12 +2693,6 @@ class CompareWindow(QMainWindow):
         for pane in self.panes:
             if pane is not src:
                 pane.set_hover(ref)
-
-    def on_sync_toggled(self, on):
-        for pane in self.panes:
-            pane.set_sync(on)
-        if on:
-            self.on_view_changed()
 
     def apply_fit(self):
         if self.panes:
