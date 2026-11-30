@@ -2112,11 +2112,19 @@ class CompareWindow(QMainWindow):
         return []
 
     def add_folders(self):
-        # 记忆功能: 直接打开上次添加时用过的目录
-        start = self.settings.value('lastAddDir', str(Path.home()))
+        # 记忆功能: 直接打开上次添加时用过的目录。
+        # try/except: 旧版本曾把 Path 对象直接写入 QSettings, 该脏数据
+        # 无法反序列化, value() 会抛 RuntimeError 导致按钮"没反应";
+        # 读失败就删掉脏键回退到用户主目录。
+        try:
+            start = self.settings.value('lastAddDir', str(Path.home()))
+        except RuntimeError:
+            self.settings.remove('lastAddDir')
+            start = str(Path.home())
         dirs = self._pick_dirs_multi('选择文件夹 (可按住 Ctrl 多选, 选择会被记住)', str(start))
         if dirs:
-            self.settings.setValue('lastAddDir', dirs[0])
+            # 必须存 str: QSettings 无法安全存取 Path 等 Python 对象
+            self.settings.setValue('lastAddDir', str(dirs[0]))
             added = 0
             # 自动勾选额度: 已勾选不足上限时才自动勾选新文件夹,
             # 防止一次多选大量文件夹直接铺满 9 分屏导致卡顿
