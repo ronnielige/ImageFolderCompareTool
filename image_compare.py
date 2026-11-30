@@ -1733,6 +1733,8 @@ class CompareWindow(QMainWindow):
     # ---------------- UI ----------------
     def _mk_btn(self, text, slot):
         b = QPushButton(text)
+        # 锁定最小宽度 = 文字完整宽度: 列宽不足时按钮变窄也不许截断文字
+        b.setMinimumWidth(b.sizeHint().width())
         b.clicked.connect(slot)
         return b
 
@@ -1765,12 +1767,18 @@ class CompareWindow(QMainWindow):
 
         grid = QGridLayout()
         grid.setSpacing(3)
-        grid.addWidget(self._mk_btn('添加文件夹', self.add_folders), 0, 0)
-        grid.addWidget(self._mk_btn('自动发现子目录', self.auto_discover), 0, 1)
+        b_add = self._mk_btn('添加文件夹', self.add_folders)
+        b_auto = self._mk_btn('自动发现子目录', self.auto_discover)
+        grid.addWidget(b_add, 0, 0)
+        grid.addWidget(b_auto, 0, 1)
         b_refresh = self._mk_btn('刷新 (F5)', self.refresh_files)
         b_refresh.setToolTip('重新扫描勾选的文件夹, 更新同名图片列表\n(当前选中图片与缩放/位置保持不变)')
         grid.addWidget(b_refresh, 1, 0)
         grid.addWidget(self._mk_btn('清空', self.clear_folders), 1, 1)
+        # 每列最小宽 = 该列最宽按钮的文字宽度 (两列文字宽不同, 平分列宽时
+        # 宽按钮会被截断)
+        grid.setColumnMinimumWidth(0, b_add.sizeHint().width())
+        grid.setColumnMinimumWidth(1, b_auto.sizeHint().width())
         tv.addLayout(grid)
 
         # 下组: 标题 + 文件名列表
@@ -1898,13 +1906,20 @@ class CompareWindow(QMainWindow):
         splitter.setHandleWidth(8)          # 加宽拖动手柄, 方便抓取
         splitter.setChildrenCollapsible(False)   # 不允许拖到完全折叠
         self.left_panel.setMinimumWidth(120)
+        # 左栏最小宽度按 2x2 按钮文字总宽计算: 保证"添加文件夹/自动发现子目录"
+        # 同行完整显示 (两按钮 sizeHint 之和 + 列间距 3 + 边距 16 + 余量)
+        _btn_min = (b_add.sizeHint().width() + b_auto.sizeHint().width()
+                    + 3 + 16 + 6)
+        self.left_panel.setMinimumWidth(max(120, _btn_min))
         splitter.addWidget(left)
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         saved = self.settings.value('splitterSizes')
-        default_sizes = [200, 1300]   # 初始左栏 ~200px
-        if saved:
+        default_sizes = [230, 1270]   # 初始左栏 ~230px (按钮文字完整显示)
+        # 只认带 splitterHasUser 标记的存档 (用户拖过); 旧版无脑保存的
+        # 200px 默认值忽略, 否则左栏加宽后默认永不生效
+        if saved and self.settings.value('splitterHasUser'):
             try:
                 s = [int(v) for v in saved]
                 # 只接受 >=160 的历史值 (过小的视为旧版默认, 直接用新默认)
@@ -1912,7 +1927,10 @@ class CompareWindow(QMainWindow):
                     default_sizes = s
             except (TypeError, ValueError):
                 pass
+        default_sizes[0] = max(default_sizes[0], self.left_panel.minimumWidth())
         splitter.setSizes(default_sizes)
+        self._sp_user_moved = False
+        splitter.splitterMoved.connect(self._on_sp_moved)
         self.splitter = splitter
         root.addWidget(splitter)
 
@@ -2016,13 +2034,19 @@ class CompareWindow(QMainWindow):
         self.left_panel.setVisible(not vis)
         self.btn_toggle_left.setText('⟩' if vis else '⟨')
 
+    def _on_sp_moved(self, pos, index):
+        self._sp_user_moved = True
+
     def _on_ls_moved(self, pos, index):
         self._ls_user_moved = True
 
     def closeEvent(self, e):
-        # 记住列表宽度; 左侧隐藏时不保存(否则下次启动列表会变成 0 宽)
+        # 记住列表宽度; 左侧隐藏时不保存(否则下次启动列表会变成 0 宽)。
+        # 横向宽度仅用户拖过才保存 (旧版无脑保存的默认值会卡死新默认)
         if self.left_panel.isVisible():
-            self.settings.setValue('splitterSizes', self.splitter.sizes())
+            if self._sp_user_moved:
+                self.settings.setValue('splitterSizes', self.splitter.sizes())
+                self.settings.setValue('splitterHasUser', True)
             if self._ls_user_moved:
                 self.settings.setValue('leftSplitSizes', self.left_splitter.sizes())
                 self.settings.setValue('leftSplitHasUser', True)
