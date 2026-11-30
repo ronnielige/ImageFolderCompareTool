@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (Qt, QPointF, QRectF, Signal, QSettings, QTimer,
                             QObject, QRunnable, QThreadPool, QEvent, QSize)
-from PySide6.QtGui import (QAction, QBrush, QColor, QPainter, QPixmap,
+from PySide6.QtGui import (QAction, QBrush, QColor, QPainter, QPixmap, QPen,
                            QKeySequence, QShortcut, QIcon, QImage, QImageReader,
                            QPalette, QFontMetrics)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
@@ -1588,6 +1588,19 @@ class FolderList(QListWidget):
 
 
 # ---------------------------------------------------------------- FolderItem
+def _x_icon(color):
+    """用 QPainter 画一个 X 关闭图标 (与字体字形无关, 任何机器都可见)。"""
+    pm = QPixmap(14, 14)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(color), 2.0, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(3, 3, 11, 11)
+    p.drawLine(11, 3, 3, 11)
+    p.end()
+    return QIcon(pm)
+
+
 class FolderItemWidget(QWidget):
     removeClicked = Signal(object)
 
@@ -1601,13 +1614,17 @@ class FolderItemWidget(QWidget):
         self.checkbox.setChecked(checked)
         self.checkbox.setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.checkbox, 1)
-        # 用 × (U+00D7): ✕ (U+2715) 在部分字体下无字形, 打包后会渲染成空白看不见
-        btn = QPushButton('×')
+        # 删除按钮用自绘 X 图标: 文本方案(✕/×)依赖字体字形, 打包后部分机器
+        # 上会渲染成空白看不见; QPainter 画线 100% 与字体无关
+        btn = QPushButton()
         btn.setFixedSize(20, 20)
-        btn.setStyleSheet('QPushButton{border:none;color:#333;'
-                          'font-weight:700;font-size:14px;}'
-                          'QPushButton:hover{color:#e55;}')
+        btn.setIcon(_x_icon('#3a4048'))
+        btn.setIconSize(QSize(13, 13))
+        btn.setStyleSheet('QPushButton{border:none;background:transparent;'
+                          'border-radius:10px;}'
+                          'QPushButton:hover{background:#fde3e1;}')
         btn.setToolTip('移除该文件夹')
+        btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda: self.removeClicked.emit(self))
         lay.addWidget(btn)
 

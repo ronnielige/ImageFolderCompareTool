@@ -45,15 +45,25 @@ assert win.btn_toggle_left.text() == '⟨'
 assert win.left_panel.isVisible()
 print('   列表显隐切换 ⟨/⟩ OK')
 
-# ---- 4. 文件夹 × 直接删除 (无确认弹窗; × 为深色粗体可见) ----
+# ---- 4. 文件夹 × 直接删除 (自绘 X 图标, 与字体字形无关, 任何机器可见) ----
 import tempfile
 d = tempfile.mkdtemp()
 item = ic.FolderItemWidget(ic.Path(d))
-btns = [b for b in item.findChildren(QPushButton) if b.text() == '×']
-assert len(btns) == 1, '文件夹条目应有 × 删除按钮'
-assert '#333' in btns[0].styleSheet(), '删除按钮应为深色可见'
-btns[0].click()
-print('4. 文件夹 × 按钮存在(深色)并可触发 removeClicked OK')
+btns = [b for b in item.findChildren(QPushButton)
+        if b.toolTip() == '移除该文件夹']
+assert len(btns) == 1, '文件夹条目应有删除按钮'
+b0 = btns[0]
+assert b0.text() == '', '删除按钮应为纯图标(无文字)'
+assert not b0.icon().isNull() and not b0.icon().pixmap(13, 13).isNull(), \
+    '删除按钮应有自绘 X 图标'
+# 图标像素非全透明 (真正画了 X)
+px = b0.icon().pixmap(14, 14).toImage()
+opaque = sum(1 for y in range(px.height()) for x in range(px.width())
+             if px.pixelColor(x, y).alpha() > 0)
+assert opaque > 20, 'X 图标应绘制出可见笔画, 不透明像素=%d' % opaque
+assert 'background:transparent' in b0.styleSheet()
+b0.click()
+print('4. 文件夹删除按钮: 自绘 X 图标可见 + 点击直删 OK')
 
 # ---- 5. 帮助窗口显示版本号 v1.0.0.1 ----
 assert ic.APP_VERSION == '1.0.0.1'
