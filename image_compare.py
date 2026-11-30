@@ -1607,12 +1607,18 @@ class FolderItemWidget(QWidget):
     def __init__(self, path: Path, checked=True, parent=None):
         super().__init__(parent)
         self.path = path
+        self._full_name = path.name
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 3, 2, 3)
         lay.setSpacing(6)
-        self.checkbox = QCheckBox(path.name)
+        self.checkbox = QCheckBox(self._full_name)
         self.checkbox.setChecked(checked)
         self.checkbox.setCursor(Qt.PointingHandCursor)
+        # 允许勾选框被压缩到比文字更窄: 文件名再长 X 也固定在最右可见,
+        # 超宽部分由 resizeEvent 中段省略号截断
+        self.checkbox.setMinimumWidth(1)
+        self.checkbox.setToolTip(str(path))
+        self.setToolTip(str(path))
         lay.addWidget(self.checkbox, 1)
         # 删除按钮用自绘 X 图标: 文本方案(✕/×)依赖字体字形, 打包后部分机器
         # 上会渲染成空白看不见; QPainter 画线 100% 与字体无关
@@ -1627,6 +1633,34 @@ class FolderItemWidget(QWidget):
         btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda: self.removeClicked.emit(self))
         lay.addWidget(btn)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        # 勾选框文字中段省略 (images_valid_lr / _b15 这类名字两端不同,
+        # 中段省略比尾部省略更容易区分), 避免文字把 X 挤出可视区
+        fm = QFontMetrics(self.checkbox.font())
+        # 勾选框可用文字宽 = 自身宽 - 指示框(15) - 间距(6) - 余量
+        avail = self.checkbox.width() - 15 - 6 - 4
+        t = fm.elidedText(self._full_name, Qt.ElideMiddle, max(24, avail))
+        if t != self.checkbox.text():
+            self.checkbox.setText(t)
+
+
+def _drop_ancestor_dirs(dirs):
+    """剔除是其他选中目录祖先的目录。
+
+    非原生 QFileDialog 目录多选的怪癖: 在树里导航到父目录再勾选子目录时,
+    selectedFiles() 会把父目录(树的当前目录)也带进来。对图片对比工具来说
+    父目录本就不该和子目录一起加入(图片会重复统计), 统一剔除。
+    """
+    out = []
+    ps = [Path(d) for d in dirs]
+    for p in ps:
+        # p 是某个其他选中目录的祖先 -> 丢弃 (o 在 p 里面)
+        if any(o != p and o.is_relative_to(p) for o in ps):
+            continue
+        out.append(p)
+    return out
 
 
 # ---------------------------------------------------------------- MainWindow
@@ -2041,8 +2075,9 @@ class CompareWindow(QMainWindow):
         w = FolderItemWidget(path, checked)
         w.checkbox.toggled.connect(self.on_folder_toggled)
         w.removeClicked.connect(self.remove_folder_widget)
-        item.setSizeHint(QSize(w.sizeHint().width() + 8,
-                               max(w.sizeHint().height(), 28)))
+        item.setSizeHint(QSize(1, max(w.sizeHint().height(), 28)))
+        # 宽度给最小值 1: 列表行宽自动取可视宽度, 行内容(勾选框)可压缩,
+        # 文件名再长 X 也固定在行最右可见 (不会横向溢出/需要横向滚动)
         self.folder_list.setItemWidget(item, w)
         self.folders.append((path, w))
         if not quiet:
@@ -2072,7 +2107,8 @@ class CompareWindow(QMainWindow):
             combo.installEventFilter(flt)   # 焦点在 combo 上时拦截回车
             le.installEventFilter(flt)     # 焦点在内部输入框上时拦截回车
         if dlg.exec():
-            return [f for f in dlg.selectedFiles() if Path(f).is_dir()]
+            return _drop_ancestor_dirs(
+                [f for f in dlg.selectedFiles() if Path(f).is_dir()])
         return []
 
     def add_folders(self):
