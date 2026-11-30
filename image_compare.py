@@ -1709,20 +1709,25 @@ class CompareWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)   # 否则全屏时四周会留 ~10px 白边
         root.setSpacing(0)
 
-        # ---- 左侧: 文件夹列表 + 文件列表 ----
+        # ---- 左侧: 文件夹列表 + 文件列表 (中间分隔线可拖动调整高度) ----
         left = QFrame()
         left.setObjectName('leftPanel')
         lv = QVBoxLayout(left)
         lv.setContentsMargins(8, 8, 8, 8)
-        lv.setSpacing(6)
+        lv.setSpacing(0)
 
+        # 上组: 标题 + 文件夹列表 + 操作按钮 (作为一体与图片列表可拖动分割)
+        top = QWidget()
+        tv = QVBoxLayout(top)
+        tv.setContentsMargins(0, 0, 0, 0)
+        tv.setSpacing(6)
         lab1 = QLabel('文件夹 (勾选 = 显示分屏, 拖动可排序):')
         lab1.setObjectName('sectionLabel')
-        lv.addWidget(lab1)
+        tv.addWidget(lab1)
         self.folder_list = FolderList(self)
         self.folder_list.setObjectName('folderList')
         self.folder_list.setToolTip('拖动文件夹可调整分屏顺序')
-        lv.addWidget(self.folder_list, 35)    # 上部约 35%
+        tv.addWidget(self.folder_list, 1)
 
         grid = QGridLayout()
         grid.setSpacing(3)
@@ -1732,14 +1737,30 @@ class CompareWindow(QMainWindow):
         b_refresh.setToolTip('重新扫描勾选的文件夹, 更新同名图片列表\n(当前选中图片与缩放/位置保持不变)')
         grid.addWidget(b_refresh, 1, 0)
         grid.addWidget(self._mk_btn('清空', self.clear_folders), 1, 1)
-        lv.addLayout(grid)
+        tv.addLayout(grid)
 
+        # 下组: 标题 + 文件名列表
+        bottom = QWidget()
+        bv = QVBoxLayout(bottom)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(6)
         lab2 = QLabel('图片 (所有文件夹共有的同名文件):')
         lab2.setObjectName('sectionLabel')
-        lv.addWidget(lab2)
+        bv.addWidget(lab2)
         self.file_list = QListWidget()
         self.file_list.currentItemChanged.connect(self.on_file_selected)
-        lv.addWidget(self.file_list, 65)      # 下部约 65%
+        bv.addWidget(self.file_list, 1)
+
+        # 垂直分割: 上下两组之间可拖动, 调整文件夹列表/图片列表的高度占比
+        self.left_splitter = QSplitter(Qt.Vertical)
+        self.left_splitter.setHandleWidth(8)         # 加宽拖动手柄, 方便抓取
+        self.left_splitter.setChildrenCollapsible(False)
+        self.left_splitter.addWidget(top)
+        self.left_splitter.addWidget(bottom)
+        self.left_splitter.setStretchFactor(0, 35)
+        self.left_splitter.setStretchFactor(1, 65)
+        self.left_splitter.setSizes([350, 650])      # 默认 上35% / 下65%
+        lv.addWidget(self.left_splitter, 1)
         self.left_panel = left
 
         # ---- 右侧 (颜色保持默认浅色; 全屏时由 toggle_fullscreen_mode 收边) ----
@@ -1857,6 +1878,17 @@ class CompareWindow(QMainWindow):
         self.splitter = splitter
         root.addWidget(splitter)
 
+        # 左栏内部 (文件夹列表/图片列表) 高度恢复: 窗口 show 布局定型后再应用,
+        # 否则初始 setSizes 会被 layout 按 sizeHint 重排覆盖
+        saved_ls = self.settings.value('leftSplitSizes')
+        if saved_ls:
+            try:
+                s2 = [int(v) for v in saved_ls]
+                if len(s2) == 2 and s2[0] >= 60 and s2[1] >= 60:
+                    QTimer.singleShot(0, lambda: self.left_splitter.setSizes(s2))
+            except (TypeError, ValueError):
+                pass
+
         self.statusBar().showMessage('就绪')
         self._setup_shortcuts()
 
@@ -1947,6 +1979,7 @@ class CompareWindow(QMainWindow):
         # 记住列表宽度; 左侧隐藏时不保存(否则下次启动列表会变成 0 宽)
         if self.left_panel.isVisible():
             self.settings.setValue('splitterSizes', self.splitter.sizes())
+            self.settings.setValue('leftSplitSizes', self.left_splitter.sizes())
         super().closeEvent(e)
 
     # ---------------- folders ----------------
