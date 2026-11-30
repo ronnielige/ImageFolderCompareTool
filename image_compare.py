@@ -1791,9 +1791,13 @@ class CompareWindow(QMainWindow):
         self.left_splitter.setChildrenCollapsible(False)
         self.left_splitter.addWidget(top)
         self.left_splitter.addWidget(bottom)
-        self.left_splitter.setStretchFactor(0, 35)
-        self.left_splitter.setStretchFactor(1, 65)
-        self.left_splitter.setSizes([350, 650])      # 默认 上35% / 下65%
+        self.left_splitter.setStretchFactor(0, 45)
+        self.left_splitter.setStretchFactor(1, 55)
+        self.left_splitter.setSizes([450, 550])      # 默认 上45% / 下55%
+        # 仅用户真正拖动过分隔线才持久化高度 (splitterMoved 只在用户拖动时发,
+        # setSizes 不发), 否则默认比例调整会被旧存档永久覆盖
+        self._ls_user_moved = False
+        self.left_splitter.splitterMoved.connect(self._on_ls_moved)
         lv.addWidget(self.left_splitter, 1)
         self.left_panel = left
 
@@ -1913,9 +1917,12 @@ class CompareWindow(QMainWindow):
         root.addWidget(splitter)
 
         # 左栏内部 (文件夹列表/图片列表) 高度恢复: 窗口 show 布局定型后再应用,
-        # 否则初始 setSizes 会被 layout 按 sizeHint 重排覆盖
+        # 否则初始 setSizes 会被 layout 按 sizeHint 重排覆盖。
+        # 只认带 leftSplitHasUser 标记的存档 (用户拖过), 旧版无脑保存的
+        # 35/65 默认值一律忽略, 让新默认 45/55 生效
         saved_ls = self.settings.value('leftSplitSizes')
-        if saved_ls:
+        has_user = self.settings.value('leftSplitHasUser')
+        if saved_ls and has_user:
             try:
                 s2 = [int(v) for v in saved_ls]
                 if len(s2) == 2 and s2[0] >= 60 and s2[1] >= 60:
@@ -2009,11 +2016,16 @@ class CompareWindow(QMainWindow):
         self.left_panel.setVisible(not vis)
         self.btn_toggle_left.setText('⟩' if vis else '⟨')
 
+    def _on_ls_moved(self, pos, index):
+        self._ls_user_moved = True
+
     def closeEvent(self, e):
         # 记住列表宽度; 左侧隐藏时不保存(否则下次启动列表会变成 0 宽)
         if self.left_panel.isVisible():
             self.settings.setValue('splitterSizes', self.splitter.sizes())
-            self.settings.setValue('leftSplitSizes', self.left_splitter.sizes())
+            if self._ls_user_moved:
+                self.settings.setValue('leftSplitSizes', self.left_splitter.sizes())
+                self.settings.setValue('leftSplitHasUser', True)
         super().closeEvent(e)
 
     # ---------------- folders ----------------
